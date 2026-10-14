@@ -4,7 +4,7 @@ go 1.27.1
 
 require (
 	github.com/BurntSushi/toml v1.6.0
-	github.com/CaffeinatedTech/go-imap v1.2.2
+	github.com/CaffeinatedTech/go-imap v1.2.3
 	github.com/CaffeinatedTech/go-imap/imapserver v0.2.1
 	github.com/emersion/go-message v0.18.2
 	github.com/emersion/go-vcard v0.1.0
