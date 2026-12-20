@@ -343,10 +343,12 @@ handler wakes a history pass on a verified Pub/Sub push (FR-S.14); with
 
 **Body hydration** (lazy, D-2): `Email/get` requesting body properties with
 `hydrated_at IS NULL` → `UID FETCH BODY.PEEK[]` → `convert.RFC5322ToEmail` →
-store `email_content`, split attachments into blobs, insert FTS body tokens,
-set `hydrated_at`, bump modseq *only if* derived summary fields changed
-(preview usually does → a small `/changes` is correct and desirable).
-`sync.prefetch_window` optionally hydrates recent mail in the background.
+store `email_content`, split attachments into blobs, retain the original raw
+message as a `message/rfc822` blob, insert FTS body tokens, and set `hydrated_at`.
+Bump Email modseq when the preview changes or the raw `blobId` becomes available.
+`sync.prefetch_window` optionally hydrates recent mail in the background; prefetch
+and search backfill also retain raw messages, increasing disk use. Existing
+hydrated cache entries are not re-fetched solely to populate the raw blob.
 
 **Rate discipline**: batched FETCH, `COMPRESS=DEFLATE` when available, bounded
 hydration workers (`search.concurrency`), jittered backoff, never a tight loop
@@ -639,7 +641,8 @@ it, the shape jmap-tui seeds fixtures with); `role`/`isSubscribed` on create and
 `sortOrder` on update are refused with `invalidProperties`; `/get` ignores
 property names it does not model instead of answering `invalidArguments`; and
 `Email/get`'s top-level `blobId` names the raw copy the bridge holds and is
-absent until it does, because bodies stay lazy.
+absent until it does, because bodies stay lazy. New hydration retains that raw
+copy; cache entries hydrated before this behavior remain without it.
 
 **API-mode (Gmail) conformance run, 2026-10-04** (`JMAP-TestSuite` vs the
 in-process Gmail fixture behind `backend = "gmail_api"`, same suite and

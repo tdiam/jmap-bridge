@@ -23,6 +23,8 @@ type AttachmentData struct {
 // BodyResult is what convert produces from a fetched RFC 5322 body
 // (PLAN §5 hydration).
 type BodyResult struct {
+	// Raw, when present, is the original message to retain as its JMAP blob.
+	Raw []byte
 	// Values maps partId → decoded body text for body parts.
 	Values map[string]string
 	// Attachments are written to the blob store and their blobIds
@@ -41,9 +43,8 @@ type BodyResult struct {
 
 // PutHydrated stores one message's hydration result: attachment files +
 // rows, body values, and the structure with blobIds injected. It sets
-// hydrated_at and bumps the Email state only when a summary field the
-// client can already see (the preview) actually changes (PLAN §5) —
-// hydration itself must not make every connected client refetch.
+// hydrated_at and bumps Email state when a visible property changes: the
+// preview or the newly available raw message blob (PLAN §5).
 func (s *Store) PutHydrated(ctx context.Context, account, emailID string, res BodyResult) error {
 	var oldPreview, structure, subjectL, senderL, recipientL string
 	err := s.db.QueryRowContext(ctx,
@@ -79,6 +80,23 @@ func (s *Store) PutHydrated(ctx context.Context, account, emailID string, res Bo
 		if (structure == "" || structure == "{}") && res.Structure != "" {
 			structure = res.Structure
 		}
+		rawAdded := false
+		if res.Raw != nil {
+			var existing sql.NullString
+			if err := tx.QueryRowContext(ctx, `SELECT raw_blob_id FROM email_content WHERE id = ?`, emailID).Scan(&existing); err != nil {
+				return fmt.Errorf("store: lookup raw blob: %w", err)
+			}
+			if !existing.Valid || existing.String == "" {
+				id := newID(time.Now(), seq)
+				if err := s.blobs.put(ctx, tx, account, id, "message/rfc822", res.Raw); err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE email_content SET raw_blob_id = ? WHERE id = ?`, id, emailID); err != nil {
+					return fmt.Errorf("store: link raw blob: %w", err)
+				}
+				rawAdded = true
+			}
+		}
 		if len(res.Attachments) > 0 {
 			structure, err = injectBlobIDs(ctx, tx, s.blobs, account, structure, res.Attachments)
 			if err != nil {
@@ -100,8 +118,7 @@ func (s *Store) PutHydrated(ctx context.Context, account, emailID string, res Bo
 		}
 		// Body tokens enter the index now (FR-X.5). The bump moves
 		// queryState so text-search clients pick up late matches; the
-		// Email state stays put — hydrated bodies are not a refetch
-		// event for clients holding summaries (PLAN §5).
+		// Email state changes only for a newly visible property.
 		if err := ftsReplace(ctx, tx, emailID, subjectL, senderL, recipientL,
 			indexBodyText(structure, res.Values)); err != nil {
 			return err
@@ -109,7 +126,7 @@ func (s *Store) PutHydrated(ctx context.Context, account, emailID string, res Bo
 		if err := bumpFTSState(ctx, tx, account, seq); err != nil {
 			return err
 		}
-		if previewChanged {
+		if previewChanged || rawAdded {
 			if _, err := tx.ExecContext(ctx,
 				`UPDATE emails SET preview = ?, updated_modseq = ? WHERE id = ? AND account = ?`,
 				preview, seq, emailID, account); err != nil {

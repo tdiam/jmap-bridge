@@ -188,6 +188,7 @@ func (e *Engine) storeBody(id string, raw []byte) error {
 	if len(res.Values) == 0 && len(res.Attachments) == 0 {
 		e.log.Warn("sync: body has no readable parts; caching empty", "email", id)
 	}
+	res.Raw = raw
 	if err := e.st.PutHydrated(context.Background(), e.cfg.Account, id, res); err != nil {
 		return err
 	}

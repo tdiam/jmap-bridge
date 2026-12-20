@@ -29,6 +29,35 @@ func TestStoreBodyCachesUnparseableAsEmpty(t *testing.T) {
 	if !hydrated {
 		t.Fatal("unparseable body not marked hydrated: it will be re-fetched on every read")
 	}
+	blobID, err := st.RawBlobID(context.Background(), "acct", id)
+	if err != nil || blobID == "" {
+		t.Fatalf("missing raw blob for unparseable message: %v", err)
+	}
+	got, _, err := st.ReadBlob(context.Background(), "acct", blobID)
+	if err != nil || !bytes.Equal(got, raw) {
+		t.Fatalf("raw message mismatch, error: %v", err)
+	}
+}
+
+func TestStoreBodyPreservesExistingRawBlob(t *testing.T) {
+	ctx := context.Background()
+	st := gmStore(t)
+	id := gmSeedPerFolder(t, st, map[string]uint32{"INBOX": 4242})
+	existing, err := st.PutBlob(ctx, "acct", "message/rfc822", []byte("existing"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.LinkRawBlob(ctx, "acct", id, existing); err != nil {
+		t.Fatal(err)
+	}
+	e := New(Config{Account: "acct"}, st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := e.storeBody(id, []byte("Subject: test\r\n\r\nbody")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.RawBlobID(ctx, "acct", id)
+	if err != nil || got != existing {
+		t.Fatalf("raw blob changed: got %q, want %q, error %v", got, existing, err)
+	}
 }
 
 // FR-D.12: message bodies never reach the logs. go-message's parse

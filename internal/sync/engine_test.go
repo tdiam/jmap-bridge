@@ -410,6 +410,16 @@ func TestHydrationSingleFlightAndBodies(t *testing.T) {
 	if n := env.eng.hydrateFetches.Load(); n != 1 {
 		t.Errorf("body fetched %d times after cache hit", n)
 	}
+	if emails[0].BlobID == "" {
+		t.Fatal("hydrated message has no raw blobId")
+	}
+	raw, mediaType, err := env.st.ReadBlob(context.Background(), "acct", emails[0].BlobID)
+	if err != nil || string(raw) != msg || mediaType != "message/rfc822" {
+		t.Fatalf("raw blob: media type %q, bytes match %t, error %v", mediaType, string(raw) == msg, err)
+	}
+	if _, _, err := env.st.ReadBlob(context.Background(), "other-account", emails[0].BlobID); err == nil {
+		t.Fatal("raw blob was readable from another account")
+	}
 }
 
 // TestPrefetchHydratesRecentBody: FR-S.9's background window.
